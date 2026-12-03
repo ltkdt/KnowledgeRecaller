@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>KnowledgeRecaller</title>
+    <link rel="stylesheet" href="vendor/katex/katex.min.css" />
+    <link rel="stylesheet" href="css/theme.css" />
+    <script defer src="vendor/katex/katex.min.js"></script>
+  </head>
+  <body>
+    <div class="app">
+      <header class="app-header">
+        <button class="back-link" id="back" type="button" hidden>← Library</button>
+        <span class="app-mark" aria-hidden="true"></span>
+        <h1 class="app-title">KnowledgeRecaller</h1>
+        <span class="app-deck" id="deck-name" hidden></span>
+        <span class="app-progress" id="progress" hidden></span>
+        <span class="app-spacer"></span>
+        <button class="btn btn-primary" id="open-file" type="button">Open .md…</button>
+      </header>
+
+      <main class="app-body">
+        <!-- Library: pick a deck, or import a file. -->
+        <section class="library" id="library">
+          <div class="library-head">
+            <h2>Decks</h2>
+            <p id="library-hint">No decks yet — open a Markdown file to import it.</p>
+          </div>
+          <ul class="deck-list" id="deck-list"></ul>
+          <p class="import-note" id="import-note" hidden></p>
+        </section>
+
+        <!-- Study screen: the question stays on screen above the flashcard being
+             answered, so the answer is never read out of context. -->
+        <section class="study" id="study" hidden>
+          <nav class="headings" id="context" aria-label="Card location"></nav>
+
+          <!-- The problem statement and its figures, once per problem section. -->
+          <article class="card card-problem" id="problem-card" hidden>
+            <header class="card-head">
+              <span class="card-kicker">Problem</span>
+            </header>
+            <div class="card-face problem-body" id="problem-body"></div>
+          </article>
+
+          <!-- Card 1 of every question: always visible, never hidden by a flip. -->
+          <article class="card card-question" id="question-card">
+            <header class="card-head">
+              <span class="card-kicker">Question</span>
+              <span class="card-number" id="card-number"></span>
+              <h2 class="card-title" id="card-title"></h2>
+            </header>
+            <div class="card-face" id="question-body"></div>
+          </article>
+
+          <!-- Card 2 of every question: the answer, revealed by the flip. -->
+          <article class="card card-answer" id="card" data-side="front">
+            <header class="card-head">
+              <span class="card-kicker" id="card-kicker">Reveal</span>
+            </header>
+
+            <div class="card-face" id="face-front"></div>
+            <div class="card-face" id="face-back" hidden></div>
+
+            <footer class="card-actions">
+              <button class="btn btn-primary" id="flip" type="button">Show answer</button>
+            </footer>
+          </article>
+
+          <!-- Bottom bar: stage-aware buttons, then the deck position. -->
+          <footer class="study-nav">
+            <button class="btn btn-ghost" id="prev" type="button">Previous</button>
+            <button class="btn btn-ghost" id="next" type="button">Next</button>
+          </footer>
+        </section>
+
+        <section class="panel" id="error" hidden>
+          <h2>Something went wrong</h2>
+          <p id="error-text"></p>
+        </section>
+      </main>
+    </div>
+
+    <script type="module" src="js/main.js"></script>
+  </body>
+</html>

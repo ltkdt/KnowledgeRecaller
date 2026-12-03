@@ -1,0 +1,586 @@
+/* Coastal Breeze palette — the single source of colour for the whole app. */
+:root {
+  --teal: #2A9D8F;
+  --background: #F1FAEE;
+  --accent: #F9C74F;
+  --coral: #E76F51;
+  --ink: #264653;
+
+  --surface: #ffffff;
+  --surface-muted: color-mix(in srgb, var(--teal) 8%, var(--surface));
+  --border: color-mix(in srgb, var(--ink) 14%, transparent);
+  --ink-soft: color-mix(in srgb, var(--ink) 68%, transparent);
+
+  --radius: 14px;
+  --shadow: 0 1px 2px color-mix(in srgb, var(--ink) 10%, transparent),
+            0 8px 24px color-mix(in srgb, var(--ink) 7%, transparent);
+
+  --font-ui: system-ui, -apple-system, "Segoe UI", "Noto Sans", "Helvetica Neue", sans-serif;
+  --font-mono: "JetBrains Mono", "Fira Code", ui-monospace, monospace;
+}
+
+* { box-sizing: border-box; }
+
+/* `hidden` must always win: screen containers set `display: flex`, which would
+   otherwise override the browser's default `[hidden] { display: none }` and leave
+   several screens stacked on top of each other. */
+[hidden] {
+  display: none !important;
+}
+
+html, body {
+  margin: 0;
+  height: 100%;
+}
+
+body {
+  background: var(--background);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 16px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+app-shell,
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.app-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 22px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.app-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.app-mark {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--teal);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--teal) 22%, transparent);
+}
+
+.app-body {
+  flex: 1;
+  overflow: auto;
+  padding: 28px 22px 40px;
+}
+
+.panel {
+  max-width: 720px;
+  margin: 0 auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 24px 26px;
+}
+
+.panel h2 {
+  margin: 0 0 4px;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.panel p {
+  margin: 0 0 18px;
+  color: var(--ink-soft);
+  font-size: 14px;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 8px 18px;
+  margin: 0;
+  font-size: 14px;
+}
+
+.facts dt {
+  color: var(--ink-soft);
+}
+
+.facts dd {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--surface-muted);
+  color: var(--teal);
+}
+
+.status::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.status[data-state="error"] {
+  color: var(--coral);
+  background: color-mix(in srgb, var(--coral) 12%, var(--surface));
+}
+
+.swatches {
+  display: flex;
+  gap: 10px;
+  margin-top: 22px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border);
+}
+
+.swatch {
+  flex: 1;
+  height: 34px;
+  border-radius: 8px;
+  position: relative;
+}
+
+.swatch span {
+  position: absolute;
+  inset: auto 0 -20px;
+  text-align: center;
+  font-size: 10px;
+  font-family: var(--font-mono);
+  color: var(--ink-soft);
+}
+
+/* --- Study screen --------------------------------------------------------- */
+
+.app-deck,
+.app-progress {
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+
+.app-deck {
+  margin-left: 4px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  color: var(--teal);
+  font-weight: 600;
+}
+
+.app-progress {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.study {
+  max-width: 820px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* Heading chain: one line per heading, size decreasing with depth. */
+.headings {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 2px;
+}
+
+.crumb {
+  margin: 0;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.35;
+  color: var(--ink);
+}
+
+.crumb-1 { font-size: 22px; }
+.crumb-2 { font-size: 18px; color: color-mix(in srgb, var(--ink) 88%, var(--surface)); }
+.crumb-3 { font-size: 15px; color: color-mix(in srgb, var(--ink) 76%, var(--surface)); }
+.crumb-4 { font-size: 13px; color: var(--teal); text-transform: none; }
+.crumb-5, .crumb-6 { font-size: 12px; color: var(--ink-soft); }
+
+.crumb-badge {
+  margin-left: 8px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-soft);
+  background: var(--surface-muted);
+  border-radius: 5px;
+  padding: 1px 6px;
+  vertical-align: middle;
+}
+
+/* Study screen stacks three cards: the problem, the question, then the answer. The
+   question stays visible while the answer is read, so it must not scroll away. */
+.card-problem,
+.card-question,
+.card-answer {
+  width: 100%;
+}
+
+.card-problem {
+  border-left: 3px solid var(--teal);
+}
+
+.card-question {
+  border-left: 3px solid var(--ink);
+}
+
+.card-kicker {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--teal);
+  margin-right: 10px;
+}
+
+.problem-body {
+  font-size: 15px;
+  line-height: 1.65;
+  color: var(--ink);
+}
+
+.problem-body > :first-child { margin-top: 0; }
+.problem-body > :last-child { margin-bottom: 0; }
+.problem-body p { margin: 0 0 10px; }
+.problem-body ul,
+.problem-body ol { margin: 0 0 10px; padding-left: 22px; }
+.problem-body li { margin: 2px 0; }
+.problem-body code {
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+.problem-body table { margin: 10px 0; }
+/* Figures must never overflow the card, and may scroll horizontally when wide. */
+.problem-body svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 10px 0;
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 26px 30px 20px;
+  min-height: 320px;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Several cards stack on the study screen, so only the answer card keeps a large
+   minimum height; the problem and question cards size to their content. */
+.study > .card { min-height: 0; }
+.study > .card-answer { min-height: 220px; }
+
+.card-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding-bottom: 14px;
+  margin-bottom: 18px;
+  border-bottom: 1px solid var(--border);
+}
+
+.card-number {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--teal);
+  background: var(--surface-muted);
+  border-radius: 6px;
+  padding: 2px 7px;
+}
+
+.card-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.card-face {
+  flex: 1;
+  overflow-x: auto;
+  font-size: 15px;
+  line-height: 1.65;
+}
+
+.card-face > :first-child { margin-top: 0; }
+.card-face > :last-child { margin-bottom: 0; }
+
+.card-face p { margin: 0 0 14px; }
+
+.card-face code {
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+
+.card-face pre {
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+  border-radius: 8px;
+  padding: 12px 14px;
+  overflow-x: auto;
+}
+
+.card-face pre code { background: none; padding: 0; }
+
+.card-face blockquote {
+  margin: 0 0 14px;
+  padding-left: 14px;
+  border-left: 3px solid var(--teal);
+  color: var(--ink-soft);
+}
+
+.card-face table {
+  border-collapse: collapse;
+  margin: 0 0 14px;
+  font-size: 13px;
+}
+
+.card-face th,
+.card-face td {
+  border: 1px solid var(--border);
+  padding: 5px 9px;
+  text-align: center;
+}
+
+.card-face th {
+  background: var(--surface-muted);
+  font-weight: 600;
+}
+
+/* Figures: inline SVG inherits the theme colour through currentColor. */
+.card-face svg {
+  max-width: 100%;
+  height: auto;
+  color: var(--ink);
+  display: block;
+  margin: 6px 0 14px;
+}
+
+.card-face .katex-display {
+  margin: 14px 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.math-error,
+.math-plain {
+  color: var(--coral);
+}
+
+.card-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding-top: 18px;
+  margin-top: 18px;
+  border-top: 1px solid var(--border);
+}
+
+.btn {
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  padding: 9px 18px;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, opacity 120ms ease;
+}
+
+.btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.btn-primary {
+  background: var(--teal);
+  color: #fff;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--teal) 86%, var(--ink));
+}
+
+.btn-ghost {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--ink);
+}
+
+.btn-ghost:hover:not(:disabled) {
+  border-color: var(--teal);
+  color: var(--teal);
+}
+
+.study-nav {
+  display: flex;
+  justify-content: space-between;
+}
+
+.snippet {
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+  border-radius: 8px;
+  padding: 12px 14px;
+  font-size: 12px;
+  overflow-x: auto;
+}
+
+.snippet code { font-family: var(--font-mono); }
+
+/* --- Library screen ------------------------------------------------------- */
+
+.app-spacer { flex: 1; }
+
+.back-link {
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--teal);
+  background: none;
+  border: none;
+  padding: 4px 8px 4px 0;
+  cursor: pointer;
+}
+
+.back-link:hover { text-decoration: underline; }
+
+.library {
+  max-width: 720px;
+  margin: 0 auto;
+}
+
+.library-head h2 {
+  margin: 0 0 4px;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.library-head p {
+  margin: 0 0 18px;
+  font-size: 14px;
+  color: var(--ink-soft);
+}
+
+.deck-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.deck {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.deck-button {
+  font: inherit;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 15px 18px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 120ms ease, transform 120ms ease;
+}
+
+.deck-button:hover {
+  border-color: var(--teal);
+  transform: translateY(-1px);
+}
+
+.deck-name {
+  font-weight: 600;
+  font-size: 15px;
+}
+
+.deck-count {
+  font-size: 12px;
+  font-family: var(--font-mono);
+  color: var(--teal);
+  background: var(--surface-muted);
+  border-radius: 999px;
+  padding: 3px 10px;
+  white-space: nowrap;
+}
+
+/* Destructive action: quiet until hovered, so it never competes with the deck name. */
+.deck-delete {
+  font: inherit;
+  font-size: 13px;
+  padding: 0 16px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink-soft);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 120ms ease, color 120ms ease, background 120ms ease;
+}
+
+.deck-delete:hover,
+.deck-delete:focus-visible {
+  border-color: var(--coral);
+  color: var(--coral);
+  background: color-mix(in srgb, var(--coral) 8%, var(--surface));
+}
+
+.import-note {
+  margin: 18px 0 0;
+  font-size: 13px;
+  padding: 10px 14px;
+  border-radius: 9px;
+  background: var(--surface-muted);
+  border-left: 3px solid var(--teal);
+}
+
+.import-note[data-state="error"] {
+  color: var(--coral);
+  background: color-mix(in srgb, var(--coral) 10%, var(--surface));
+  border-left-color: var(--coral);
+}

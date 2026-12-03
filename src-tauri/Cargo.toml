@@ -1,0 +1,33 @@
+[package]
+name = "knowledge_recaller"
+version = "0.1.0"
+edition = "2021"
+description = "Markdown knowledge base flashcard app (Rust + Tauri 2)"
+default-run = "knowledge-recaller"
+
+[lib]
+name = "knowledge_recaller"
+path = "src/lib.rs"
+
+[[bin]]
+name = "knowledge-recaller"
+path = "src/main.rs"
+
+[[bin]]
+name = "import"
+path = "src/bin/import.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-fs = "2"
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+blake3 = "1"
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+
+[features]
+default = []

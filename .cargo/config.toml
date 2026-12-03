@@ -1,0 +1,3 @@
+# Build artifacts live off the root disk; see README "Build directory".
+[build]
+target-dir = "/mnt/storage/cargo-target/KnowledgeRecaller"
