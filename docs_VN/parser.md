@@ -98,8 +98,16 @@ Quy tắc, theo thứ tự xử lý:
     được giữ inline như văn bản thường thay vì bị mất.
   - `currentColor` nghĩa là hình theo `web/css/theme.css` (`#264653` ở light mode) — Rust
     không bao giờ đổi màu SVG.
-- **Code fence.** Trong thân thẻ, code fence được truyền nguyên; chữ trông giống header
-  thẻ nằm trong fence không bao giờ thành thẻ.
+- **Code fence.** Block fenced (```` ``` ```` hoặc `~~~`, kèm ngôn ngữ tuỳ chọn) dùng được ở
+  **mọi phần** của thẻ: nội dung đề, câu hỏi và câu trả lời. Marker fence được giữ nguyên
+  khi parse và `web/js/render.js` đổi thành `<pre><code class="language-xx">`. Các quy tắc
+  renderer tuân theo:
+  - Dãy đóng phải dài bằng hoặc hơn dãy mở, nên ví dụ ```` ```` ```` có thể chứa ```` ``` ````.
+  - `$` trong fence hoặc inline span **không bao giờ** là math: snippet shell (`$HOME`,
+    `$?`) và make (`$(CC)`) sẽ bị hỏng nếu không vậy.
+  - Nội dung được escape HTML, không bao giờ được diễn giải; block thụt 4 dấu cách cũng
+    là code.
+  - Chữ trông giống header thẻ nằm trong fence không bao giờ thành thẻ.
 
 ## 4. Định danh thẻ và hash (Phase 7)
 

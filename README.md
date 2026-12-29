@@ -13,12 +13,12 @@ The root `Cargo.toml` is a workspace; `src-tauri/` is its only member.
 - `src-tauri/tests/`: parser and DB integration suites.
 - `web/`: vanilla HTML/CSS/JS in the WebView; KaTeX (vendored in `web/vendor/katex/`) and inline SVG render through the shared `js/render.js`.
 - `samples/` sample .md · `docs_EN/` `docs_VN/` module docs · `gallery/` screenshots.
-
+- `decks`: Author flashcard deck
 ## Development
 
 ```bash
 cargo tauri dev                                   # open the app window
-cargo test                                        # parser + DB suites (24 tests)
+cargo test                                        # parser + DB suites (48 tests)
 cargo run --bin import -- samples/ram-8086.md --dry-run   # list cards, no DB writes
 cargo run --bin import -- samples/ram-8086.md              # write to SQLite
 cargo run --bin review -- samples/ram-8086.md     # Phase 6, not built yet
@@ -35,6 +35,13 @@ opens a native file picker (`tauri-plugin-dialog`), reads
 the chosen file with `tauri-plugin-fs` (so the same path works for Android SAF URIs
 later) and sends the text to the `import_file` command. The `import` CLI still exists
 for dry runs and scripting.
+
+Under the card canvas, a star button **bookmarks** the current card and a second
+button switches to a bookmarks-only view. Bookmarks are stored in the `bookmarks`
+table keyed by card id, so they survive a re-import of an unchanged file; the view is
+a separate query that keeps file order, so paging through it is still sequential.
+The view button shows the bookmark count and is disabled while the deck has none;
+leaving the view returns to the card the reader was on.
 
 `import` flags: `--dry-run`, `--db <path>`, `--prune` (delete orphaned cards). Default DB:
 `$KNOWLEDGE_RECALLER_DATA`, else `$XDG_DATA_HOME/knowledge-recaller/`, else

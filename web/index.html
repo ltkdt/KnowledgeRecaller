@@ -24,10 +24,21 @@
         <!-- Library: pick a deck, or import a file. -->
         <section class="library" id="library">
           <div class="library-head">
-            <h2>Decks</h2>
+            <div class="library-title-row">
+              <h2>Decks</h2>
+              <button
+                class="btn btn-ghost btn-view-subject"
+                id="view-by-subject"
+                type="button"
+                aria-pressed="false"
+              >
+                View by subject
+              </button>
+            </div>
             <p id="library-hint">No decks yet — open a Markdown file to import it.</p>
           </div>
           <ul class="deck-list" id="deck-list"></ul>
+          <div class="subject-groups" id="subject-groups" hidden></div>
           <p class="import-note" id="import-note" hidden></p>
         </section>
 
@@ -68,7 +79,19 @@
             </footer>
           </article>
 
-          <!-- Bottom bar: stage-aware buttons, then the deck position. -->
+          <!-- Bookmark bar: favourite the current card, and jump into the favourites. -->
+          <footer class="bookmark-bar">
+            <button class="btn btn-bookmark" id="bookmark" type="button" aria-pressed="false">
+              <span class="bookmark-icon" aria-hidden="true">★</span>
+              <span class="bookmark-label" id="bookmark-label">Bookmark</span>
+            </button>
+            <button class="btn btn-ghost" id="bookmark-view" type="button" aria-pressed="false">
+              <span class="bookmark-icon" aria-hidden="true">☆</span>
+              <span id="bookmark-view-label">Bookmarks</span>
+            </button>
+          </footer>
+
+          <!-- Bottom bar: deck position controls. -->
           <footer class="study-nav">
             <button class="btn btn-ghost" id="prev" type="button">Previous</button>
             <button class="btn btn-ghost" id="next" type="button">Next</button>

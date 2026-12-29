@@ -345,3 +345,121 @@ fn problem_figures_are_not_numbered_against_card_figures() {
     assert_eq!(cards[1].svg.len(), 1);
     assert!(cards[1].problem.contains("Question #1") == false);
 }
+
+// ---------------------------------------------------------------------------
+// `$` inside code is not math (knowledge-store files are full of shell snippets)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn dollars_inside_code_do_not_warn_about_unclosed_math() {
+    let source = "\
+# S
+
+## C
+
+### T
+
+#### Đề bài
+
+Run it.
+
+> **Question #1: q**
+>
+> ```sh
+> echo $HOME and $USER
+> ```
+>
+> Also `$PATH` inline.
+
+> **Answer #1: q**
+>
+> ```make
+> all:
+> \t$(CC) -o app app.c
+> ```
+
+> **Question #2: q2**
+>
+> ```python
+> print(f\"$x\")  # $HOME literal
+> ```
+>
+> Real math still counts: $y = 1$.
+
+> **Answer #2: q2**
+>
+> Done.
+";
+    let result = parser::parse(source);
+    assert_eq!(result.cards.len(), 2);
+    assert!(
+        result.warnings.is_empty(),
+        "code spans must not be scanned for math: {:?}",
+        result.warnings
+    );
+}
+
+#[test]
+fn a_genuinely_unclosed_dollar_still_warns() {
+    let source = "\
+# S
+
+## C
+
+### T
+
+#### Đề bài
+
+P.
+
+> **Question #1: q**
+>
+> A real unclosed span $x^2 here.
+
+> **Answer #1: q**
+>
+> Fine.
+";
+    let result = parser::parse(source);
+    assert_eq!(result.cards.len(), 1);
+    assert_eq!(
+        result
+            .warnings
+            .iter()
+            .filter(|w| w.kind == WarningKind::UnclosedMath)
+            .count(),
+        1,
+        "the check must still catch real mistakes: {:?}",
+        result.warnings
+    );
+}
+
+#[test]
+fn a_problem_statement_figure_lands_in_the_problem_not_the_card() {
+    let source = "\
+# S
+
+## C
+
+### T
+
+#### Đề bài
+
+Read the schematic.
+
+<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><rect width=\"10\" height=\"10\"/></svg>
+
+> **Question #1: q**
+>
+> Ask.
+
+> **Answer #1: q**
+>
+> Answer.
+";
+    let cards = parser::parse(source).cards;
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0].problem_svg.len(), 1);
+    assert!(cards[0].problem.contains("<!--svg:0-->"));
+    assert!(cards[0].svg.is_empty(), "the figure belongs to the problem");
+}

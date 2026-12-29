@@ -100,8 +100,16 @@ Rules, in parse order:
     warning with the SVG kept inline as literal text rather than dropped.
   - `currentColor` means the figure follows `web/css/theme.css` (`#264653` in light
     mode) — the SVG is never re-colored in Rust.
-- **Code fences.** Inside a card body, fenced code is passed through untouched; text
-  that looks like a card header inside a fence is never a card.
+- **Code fences.** A fenced block (```` ``` ```` or `~~~`, with an optional language) works
+  in **every** part of a card: the problem statement, the question and the answer. The
+  fence markers survive parsing and `web/js/render.js` turns them into
+  `<pre><code class="language-xx">`. Rules the renderer holds to:
+  - Closing run must be at least as long as the opening one, so a ```` ```` ```` example
+    can contain ```` ``` ````.
+  - `$` inside a fence or an inline span is **never** math: shell (`$HOME`, `$?`) and
+    make (`$(CC)`) snippets would otherwise be mangled.
+  - Contents are HTML-escaped, never interpreted; four-space indented blocks are code too.
+  - Text that looks like a card header inside a fence is never a card.
 
 ## 4. Card identity and hashing (Phase 7)
 

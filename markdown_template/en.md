@@ -6,7 +6,7 @@
 
 #### Problem Statement
 
-[Problem description, given parameters, and requirements. Supports inline LaTeX $x^2$, display math $$y = f(x)$$, Markdown tables, and embedded SVG.]
+[Problem description, given parameters, and requirements. Supports inline LaTeX $x^2$, display math (`$$y = f(x)$$` in its own paragraph), Markdown tables, fenced code blocks, and embedded SVG. Do not use `>` blockquotes in this section.]
 
 > **Question #1: [Short Title for Sub-question 1]**
 >
@@ -16,16 +16,25 @@
 >
 > [Detailed step-by-step solution for Question #1.]
 >
-> - Supports bullet and numbered lists
-> - Supports display equations:
->   $$\text{Formula} = \frac{a}{b}$$
+> - Supports flat bullet and numbered lists
+> - Supports fenced code blocks (```` ```c ```` / ```` ```bash ````); `$` inside code is literal:
+>
+> ```bash
+> echo "$HOME"
+> ```
+>
+> - Supports display equations in their own paragraph:
+>
+> $$\text{Formula} = \frac{a}{b}$$
 >
 > | Column 1 | Column 2 |
 > |---|---|
 > | Data | Data |
 >
 > <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200">
->   <!-- Embedded inline SVG (if applicable) -->
+>   <g stroke="currentColor" fill="none">
+>     <!-- Embedded inline SVG using currentColor (if applicable) -->
+>   </g>
 > </svg>
 
 > **Question #2: [Short Title for Sub-question 2]**

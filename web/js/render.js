@@ -20,6 +20,8 @@ export function escapeHtml(text) {
 // ---------------------------------------------------------------------------
 
 /** Placeholder wrapper that Markdown will leave untouched. */
+const CODE_OPEN = "\u0000code-block:";
+const CODE_CLOSE = "\u0000.";
 const MATH_OPEN = "\u0000math:";
 const MATH_CLOSE = "\u0000";
 const MATH_RE = /\u0000math:(\d+)\u0000/g;
@@ -27,9 +29,24 @@ const MATH_RE = /\u0000math:(\d+)\u0000/g;
 /**
  * Replaces `$$…$$` and `$…$` spans with inert placeholders.
  * `$` followed by whitespace, or an unclosed `$`, stays literal (Obsidian rule).
+ *
+ * Code is skipped entirely: shell snippets are full of `$HOME`, `$?` and `$(make)`,
+ * and turning those into math would corrupt the example. Protected code is swapped for
+ * a sentinel first and put back byte-for-byte at the end.
  */
 export function extractMath(markdown) {
+  // Code first: pull fenced blocks and inline spans out of the scan below.
+  const code = [];
+  const protect = (text) => {
+    code.push(text);
+    return `${CODE_OPEN}${code.length - 1}${CODE_CLOSE}`;
+  };
+  const scanned = String(markdown ?? "")
+    .replace(/^([ \t]*)(`{3,}|~{3,})[^\n]*\n[\s\S]*?^[ \t]*\2[ \t]*$/gm, protect)
+    .replace(/`+[^`\n]*`+/g, protect);
+
   const spans = [];
+  markdown = scanned;
   const store = (tex, displayMode) => {
     spans.push({ tex, displayMode });
     return `${MATH_OPEN}${spans.length - 1}${MATH_CLOSE}`;
@@ -76,7 +93,12 @@ export function extractMath(markdown) {
     i = closesNext + 1;
   }
 
-  return { markdown: out, spans };
+  // Restore the protected code verbatim, marked so the Markdown pass leaves it alone.
+  const restored = out.replace(
+    new RegExp(`${CODE_OPEN.replace("\u0000", "\\u0000")}(\\d+)${CODE_CLOSE.replace("\u0000", "\\u0000")}`, "g"),
+    (whole, idx) => code[Number(idx)] ?? "",
+  );
+  return { markdown: restored, spans };
 }
 
 /** Renders stored math spans back, as KaTeX HTML when available. */
@@ -112,12 +134,24 @@ function markdownToHtml(markdown) {
   const out = [];
   let i = 0;
 
-  const inline = (text) =>
-    escapeHtml(text)
-      .replace(/`([^`]+)`/g, "<code>$1</code>")
+  // Inline code spans are pulled out first and restored last, so emphasis never
+  // rewrites the inside of a span (`abc` must stay literal) and a span straight after
+  // a word is still recognised.
+  const inline = (text) => {
+    const spans = [];
+    let html = escapeHtml(text).replace(/(`+)([\s\S]*?)\1/g, (whole, runs, body) => {
+      spans.push(body);
+      return `\u0000code:${spans.length - 1}\u0000`;
+    });
+    html = html
       .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
       .replace(/(^|[\s(])\*([^*\n]+)\*/g, "$1<em>$2</em>")
       .replace(/~~([^~]+)~~/g, "<del>$1</del>");
+    return html.replace(
+      /\u0000code:(\d+)\u0000/g,
+      (whole, idx) => `<code>${spans[Number(idx)]}</code>`,
+    );
+  };
 
   while (i < lines.length) {
     const line = lines[i];
@@ -127,17 +161,37 @@ function markdownToHtml(markdown) {
       continue;
     }
 
-    // Fenced code block.
-    const fence = line.match(/^\s*(```|~~~)\s*(\S*)/);
+    // Fenced code block. The closing run must be at least as long as the opening one,
+    // which is what lets a ```md example contain ``` inside it.
+    const fence = line.match(/^\s*(`{3,}|~{3,})\s*(\S*)/);
     if (fence) {
       const marker = fence[1];
+      const run = marker[0];
+      const minLength = marker.length;
+      const language = fence[2];
       const body = [];
       i += 1;
-      while (i < lines.length && !lines[i].trim().startsWith(marker)) {
+      while (i < lines.length) {
+        const close = lines[i].match(/^\s*(`{3,}|~{3,})\s*$/);
+        if (close && close[1][0] === run && close[1].length >= minLength) break;
         body.push(lines[i]);
         i += 1;
       }
       i += 1;
+      const cls = language ? ` class="language-${escapeHtml(language)}"` : "";
+      out.push(`<pre><code${cls}>${escapeHtml(body.join("\n"))}</code></pre>`);
+      continue;
+    }
+
+    // Indented code block: four spaces (or a tab) starting a line.
+    if (/^(?: {4}|\t)/.test(line)) {
+      const body = [];
+      while (i < lines.length && (/^(?: {4}|\t)/.test(lines[i]) || lines[i].trim() === "")) {
+        body.push(lines[i].replace(/^(?: {4}|\t)/, ""));
+        i += 1;
+      }
+      // Trailing blank lines belong to the block separator, not the code.
+      while (body.length && body[body.length - 1].trim() === "") body.pop();
       out.push(`<pre><code>${escapeHtml(body.join("\n"))}</code></pre>`);
       continue;
     }

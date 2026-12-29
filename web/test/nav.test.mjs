@@ -17,7 +17,7 @@ const webDir = path.join(here, "..");
 const html = fs.readFileSync(path.join(webDir, "index.html"), "utf8");
 
 function makeEl(id, tag) {
-  return {
+  const el = {
     id,
     hidden: false,
     dataset: {},
@@ -50,17 +50,44 @@ function makeEl(id, tag) {
       for (const fn of this.listeners.click ?? []) fn({ target: this, preventDefault() {} });
     },
   };
+
+  // main.js toggles classes for the bookmark state, so the fake element needs a real
+  // classList backed by `className`. `toggle(name, force)` follows the DOM contract:
+  // an explicit `force` wins, otherwise the class is flipped.
+  const has = (name) => el.className.split(/\s+/).filter(Boolean).includes(name);
+  el.classList = {
+    contains: has,
+    add(name) {
+      if (!has(name)) el.className = `${el.className} ${name}`.trim();
+    },
+    remove(name) {
+      el.className = el.className
+        .split(/\s+/)
+        .filter((c) => c && c !== name)
+        .join(" ");
+    },
+    toggle(name, force) {
+      const on = force === undefined ? !has(name) : Boolean(force);
+      if (on) el.classList.add(name);
+      else el.classList.remove(name);
+      return on;
+    },
+  };
+  return el;
 }
 
 /** Loads main.js fresh with a stubbed Tauri API. */
 async function loadApp({
   decks = [],
+  subjects = [],
   cards = [],
   importSummary,
+  updateSummary,
   failStudy = false,
   confirmAnswer = true,
 } = {}) {
   const calls = [];
+  const docListeners = {};
   const els = {};
   for (const m of html.matchAll(/<[a-z]+[^>]*id="([a-z-]+)"[^>]*>/g)) {
     els[m[1]] = makeEl(m[1]);
@@ -70,16 +97,58 @@ async function loadApp({
   globalThis.document = {
     getElementById: (id) => els[id] ?? null,
     createElement: (tag) => makeEl(tag),
-    addEventListener() {},
+    addEventListener(type, fn) {
+      (docListeners[type] ??= []).push(fn);
+    },
   };
   globalThis.__TAURI__ = {
     core: {
       invoke: async (cmd, args) => {
         calls.push({ cmd, args });
         if (cmd === "list_decks") return decks;
+        if (cmd === "list_subjects") return subjects;
+        if (cmd === "create_subject") {
+          const existing = subjects.find(
+            (s) => s.name.toLowerCase() === args.name.trim().toLowerCase(),
+          );
+          if (existing) return existing;
+          const created = { id: subjects.length + 10, name: args.name.trim() };
+          subjects.push(created);
+          return created;
+        }
+        if (cmd === "set_deck_subject") {
+          const deck = decks.find((d) => d.id === args.deckId);
+          if (!deck) return false;
+          const subj = subjects.find((s) => s.id === args.subjectId);
+          deck.subject_id = subj ? subj.id : null;
+          deck.subject_name = subj ? subj.name : null;
+          return true;
+        }
+        if (cmd === "update_deck") {
+          return (
+            updateSummary ?? {
+              deck_id: args.deckId,
+              deck_name: decks.find((d) => d.id === args.deckId)?.name ?? "d",
+              card_count: 4,
+              new: 1,
+              updated: 0,
+              kept: 3,
+              orphaned: 0,
+              warnings: 0,
+            }
+          );
+        }
         if (cmd === "study_cards") {
           if (failStudy) throw new Error("boom");
+          // The bookmarks view is a separate backend query in file order, not a filter.
+          if (args?.bookmarkedOnly) return cards.filter((c) => c.bookmark);
           return cards;
+        }
+        if (cmd === "set_bookmark") {
+          const card = cards.find((c) => c.id === args.cardId);
+          if (!card) throw new Error(`no card ${args.cardId}`);
+          card.bookmark = args.bookmarked;
+          return card.bookmark;
         }
         if (cmd === "import_file") return importSummary;
         if (cmd === "delete_deck") {
@@ -115,7 +184,7 @@ async function loadApp({
   const view = () =>
     ["library", "study", "error"].filter((id) => !els[id].hidden).join(",") || "none";
 
-  return { els, view, settle, calls };
+  return { els, view, settle, calls, docListeners };
 }
 
 // Field names mirror the camelCase JSON the backend sends (serde rename_all).
@@ -222,6 +291,41 @@ test("moving to the next card swaps the question and re-hides the answer", async
   assert.match(els["question-body"].innerHTML, /front 2/);
   assert.equal(els["face-back"].hidden, true, "the new answer starts hidden");
   assert.equal(els.flip.textContent, "Show answer");
+});
+
+test("holding Next slides through multiple cards and skips the trailing click", async () => {
+  const manyCards = Array.from({ length: 8 }, (_, i) => card(i + 1, i + 1, 1, "P"));
+  const { els } = await loadApp({
+    decks: [{ id: 1, name: "d", path: "/x.md", card_count: manyCards.length }],
+    cards: manyCards,
+  });
+  els["deck-list"].children[0].children[0].click();
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(els.progress.textContent, "1 / 8");
+
+  for (const fn of els.next.listeners.pointerdown ?? []) fn({ button: 0 });
+  await new Promise((r) => setTimeout(r, 700));
+  for (const fn of els.next.listeners.pointerup ?? []) fn({});
+  const indexAfterRelease = Number(els.progress.textContent.split(" / ")[0]);
+  assert.ok(indexAfterRelease >= 3, `expected hold to advance multiple cards, got ${indexAfterRelease}`);
+
+  // The browser fires click right after pointerup; it must not advance an extra card.
+  els.next.click();
+  assert.equal(els.progress.textContent, `${indexAfterRelease} / 8`);
+});
+
+test("releasing Next before the hold delay behaves like a normal single click", async () => {
+  const { els } = await openStudy();
+  assert.equal(els.progress.textContent, "1 / 4");
+
+  for (const fn of els.next.listeners.pointerdown ?? []) fn({ button: 0 });
+  await new Promise((r) => setTimeout(r, 80));
+  for (const fn of els.next.listeners.pointerup ?? []) fn({});
+  els.next.click();
+  assert.equal(els.progress.textContent, "2 / 4");
+
+  await new Promise((r) => setTimeout(r, 400));
+  assert.equal(els.progress.textContent, "2 / 4", "no delayed repeat after release");
 });
 
 test("the problem statement stays up through its whole section", async () => {
@@ -332,23 +436,141 @@ test("the heading chain renders one element per heading, shrinking with depth", 
 });
 
 // ---------------------------------------------------------------------------
-// Library: deleting a deck
+// Library: settings menu (Add to subject, Update, Delete) & View by subject
 // ---------------------------------------------------------------------------
 
-test("every deck row offers a delete button", async () => {
-  const { els } = await loadApp({ decks: ONE_DECK });
+function deckMenuParts(row) {
+  const actions = row.children[1];
+  const settingsBtn = actions.children[0];
+  const menu = actions.children[1];
+  const [addToSubjectBtn, subjectPanel, updateBtn, deleteBtn] = menu.children;
+  const [select, newRow] = subjectPanel.children;
+  const [newInput, addBtn] = newRow.children;
+  return {
+    actions,
+    settingsBtn,
+    menu,
+    addToSubjectBtn,
+    subjectPanel,
+    select,
+    newInput,
+    addBtn,
+    updateBtn,
+    deleteBtn,
+  };
+}
+
+test("every deck row offers a settings icon button with 3 menu options", async () => {
+  const { els } = await loadApp({
+    decks: [{ id: 1, name: "d", path: "/x.md", card_count: 4, file_exists: true }],
+  });
   const row = els["deck-list"].children[0];
-  assert.equal(row.children.length, 2, "deck button plus delete");
-  assert.equal(row.children[1].className, "deck-delete");
-  assert.equal(row.children[1].textContent, "Delete");
+  assert.equal(row.children.length, 2, "deck button plus actions wrapper");
+
+  const { settingsBtn, menu, addToSubjectBtn, updateBtn, deleteBtn } = deckMenuParts(row);
+  assert.equal(settingsBtn.className, "deck-settings");
+  assert.match(settingsBtn.innerHTML, /<svg /);
+  assert.equal(menu.hidden, true, "menu starts closed");
+  assert.equal(addToSubjectBtn.textContent, "Add to subject");
+  assert.equal(updateBtn.textContent, "Update");
+  assert.equal(updateBtn.disabled, false);
+  assert.equal(deleteBtn.textContent, "Delete");
+
+  settingsBtn.click();
+  const opened = deckMenuParts(els["deck-list"].children[0]);
+  assert.equal(opened.menu.hidden, false, "clicking gear opens menu");
+  assert.equal(opened.settingsBtn.attributes["aria-expanded"], "true");
+});
+
+test("update is greyed out when the source file is missing", async () => {
+  const { els, settle, calls } = await loadApp({
+    decks: [{ id: 1, name: "d", path: "/moved.md", card_count: 4, file_exists: false }],
+  });
+  deckMenuParts(els["deck-list"].children[0]).settingsBtn.click();
+  const { updateBtn } = deckMenuParts(els["deck-list"].children[0]);
+  assert.equal(updateBtn.disabled, true);
+  assert.match(updateBtn.title, /not found/i);
+
+  updateBtn.click();
+  await settle();
+  assert.equal(calls.some((c) => c.cmd === "update_deck"), false);
+});
+
+test("clicking update refreshes the deck from its stored file path", async () => {
+  const { els, settle, calls } = await loadApp({
+    decks: [{ id: 1, name: "d", path: "/x.md", card_count: 4, file_exists: true }],
+  });
+  deckMenuParts(els["deck-list"].children[0]).settingsBtn.click();
+  deckMenuParts(els["deck-list"].children[0]).updateBtn.click();
+  await settle();
+
+  const call = calls.find((c) => c.cmd === "update_deck");
+  assert.ok(call, "update_deck was invoked");
+  assert.equal(call.args.deckId, 1);
+  assert.match(els["import-note"].textContent, /Updated/);
+});
+
+test("add to subject lets the user create a new subject and assign the deck", async () => {
+  const decks = [{ id: 1, name: "d", path: "/x.md", card_count: 4, file_exists: true }];
+  const subjects = [{ id: 1, name: "Physics" }];
+  const { els, settle, calls } = await loadApp({ decks, subjects });
+
+  deckMenuParts(els["deck-list"].children[0]).settingsBtn.click();
+  deckMenuParts(els["deck-list"].children[0]).addToSubjectBtn.click();
+
+  const panel = deckMenuParts(els["deck-list"].children[0]);
+  assert.equal(panel.subjectPanel.hidden, false);
+  assert.equal(panel.select.children.length, 2, "no-subject plus Physics");
+
+  panel.newInput.value = "Electronics";
+  panel.addBtn.click();
+  await settle();
+
+  assert.ok(calls.some((c) => c.cmd === "create_subject" && c.args.name === "Electronics"));
+  assert.ok(calls.some((c) => c.cmd === "set_deck_subject" && c.args.deckId === 1));
+  assert.equal(decks[0].subject_name, "Electronics");
+  assert.match(els["import-note"].textContent, /Electronics/);
+});
+
+test("view by subject defaults to flat list and toggles grouped sections", async () => {
+  const decks = [
+    { id: 1, name: "Alpha", path: "/a.md", card_count: 2, subject_id: 2, subject_name: "Physics", file_exists: true },
+    { id: 2, name: "Beta", path: "/b.md", card_count: 3, subject_id: null, subject_name: null, file_exists: true },
+    { id: 3, name: "Gamma", path: "/c.md", card_count: 1, subject_id: 1, subject_name: "Electronics", file_exists: true },
+  ];
+  const { els } = await loadApp({
+    decks,
+    subjects: [
+      { id: 1, name: "Electronics" },
+      { id: 2, name: "Physics" },
+    ],
+  });
+
+  assert.equal(els["deck-list"].hidden, false, "flat list is default");
+  assert.equal(els["subject-groups"].hidden, true);
+
+  els["view-by-subject"].click();
+  assert.equal(els["deck-list"].hidden, true);
+  assert.equal(els["subject-groups"].hidden, false);
+  assert.equal(els["view-by-subject"].classList.contains("is-active"), true);
+
+  const groupTitles = els["subject-groups"].children.map(
+    (section) => section.children[0].children[0].textContent,
+  );
+  assert.deepEqual(groupTitles, ["Electronics", "Physics", "Unsorted"]);
+
+  els["view-by-subject"].click();
+  assert.equal(els["deck-list"].hidden, false);
+  assert.equal(els["subject-groups"].hidden, true);
 });
 
 test("deleting a deck asks first and does nothing when dismissed", async () => {
   const { els, view, settle, calls } = await loadApp({
-    decks: ONE_DECK,
+    decks: [...ONE_DECK],
     confirmAnswer: false,
   });
-  els["deck-list"].children[0].children[1].click();
+  deckMenuParts(els["deck-list"].children[0]).settingsBtn.click();
+  deckMenuParts(els["deck-list"].children[0]).deleteBtn.click();
   await settle();
   assert.equal(calls.some((c) => c.cmd === "delete_deck"), false);
   assert.equal(view(), "library");
@@ -358,7 +580,8 @@ test("confirming the deletion removes the deck from the list", async () => {
   const { els, view, settle, calls } = await loadApp({ decks: [...ONE_DECK] });
   assert.equal(els["deck-list"].children.length, 1);
 
-  els["deck-list"].children[0].children[1].click();
+  deckMenuParts(els["deck-list"].children[0]).settingsBtn.click();
+  deckMenuParts(els["deck-list"].children[0]).deleteBtn.click();
   await settle();
 
   const call = calls.find((c) => c.cmd === "delete_deck");
@@ -372,8 +595,173 @@ test("confirming the deletion removes the deck from the list", async () => {
 test("deleting while studying returns to the library first", async () => {
   const { els, view } = await openStudy();
   assert.equal(view(), "study");
-  els["deck-list"].children[0].children[1].click();
+  deckMenuParts(els["deck-list"].children[0]).settingsBtn.click();
+  deckMenuParts(els["deck-list"].children[0]).deleteBtn.click();
   await new Promise((r) => setTimeout(r, 60));
   assert.equal(view(), "library");
   assert.equal(els.card.hidden, true);
+});
+
+// ---------------------------------------------------------------------------
+// Bookmarking a card, and the bookmarks-only view
+// ---------------------------------------------------------------------------
+
+// Cards are deck-scoped, so each test builds its own list to mutate.
+const twoBookmarked = () => [
+  card(1, 1, 4, "Problem A"),
+  card(2, 2, 4, "Problem A", { bookmark: true }),
+  card(3, 1, 5, "Problem B", { bookmark: true }),
+  card(4, 2, 5, "Problem B"),
+];
+// A factory, not a shared array: the backend mock mutates the cards it is given.
+const noBookmarks = () => [card(1, 1, 4, "Problem A"), card(2, 2, 4, "Problem A")];
+
+async function openDeckWith(cards, opts = {}) {
+  const app = await loadApp({
+    decks: [{ id: 1, name: "d", path: "/x.md", card_count: cards.length }],
+    cards,
+    ...opts,
+  });
+  app.els["deck-list"].children[0].children[0].click();
+  await app.settle();
+  return app;
+}
+
+test("a card starts unbookmarked, with a neutral button", async () => {
+  const { els } = await openDeckWith(noBookmarks());
+  assert.equal(els.bookmark.classList.contains("is-bookmarked"), false);
+  assert.equal(els["bookmark-label"].textContent, "Bookmark");
+  assert.equal(els.bookmark.attributes["aria-pressed"], "false");
+  assert.equal(els.bookmark.disabled, false);
+});
+
+test("bookmarking a card persists through the backend and recolours the button", async () => {
+  const cards = noBookmarks();
+  const { els, settle, calls } = await openDeckWith(cards);
+
+  els.bookmark.click();
+  await settle();
+
+  const call = calls.find((c) => c.cmd === "set_bookmark");
+  assert.ok(call, "set_bookmark was invoked");
+  assert.equal(call.args.cardId, 1);
+  assert.equal(call.args.bookmarked, true);
+
+  assert.equal(els.bookmark.classList.contains("is-bookmarked"), true);
+  assert.equal(els["bookmark-label"].textContent, "Bookmarked");
+  assert.equal(els.bookmark.attributes["aria-pressed"], "true");
+  assert.equal(cards[0].bookmark, true, "the backend state is what the UI shows");
+});
+
+test("bookmarking is reversible and the card keeps its flag when revisited", async () => {
+  const cards = noBookmarks();
+  const { els, settle } = await openDeckWith(cards);
+
+  els.bookmark.click();
+  await settle();
+  els.next.click(); // #2 is not bookmarked
+  assert.equal(els.bookmark.classList.contains("is-bookmarked"), false);
+
+  els.prev.click(); // back to #1
+  assert.equal(els.bookmark.classList.contains("is-bookmarked"), true, "still bookmarked");
+
+  els.bookmark.click(); // un-bookmark
+  await settle();
+  assert.equal(els.bookmark.classList.contains("is-bookmarked"), false);
+  assert.equal(cards[0].bookmark, false);
+});
+
+test("the view button is disabled while the deck has no bookmarks", async () => {
+  const { els } = await openDeckWith(noBookmarks());
+  assert.equal(els["bookmark-view"].disabled, true);
+  assert.match(els["bookmark-view-label"].textContent, /Bookmarks \(0\)/);
+});
+
+test("the view button counts the bookmarks in the deck", async () => {
+  const { els } = await openDeckWith(twoBookmarked());
+  assert.equal(els["bookmark-view"].disabled, false);
+  assert.equal(els["bookmark-view-label"].textContent, "Bookmarks (2)");
+});
+
+test("the bookmarks view shows only bookmarked cards, in file order", async () => {
+  const { els, settle, calls } = await openDeckWith(twoBookmarked());
+
+  els["bookmark-view"].click();
+  await settle();
+
+  const call = calls.filter((c) => c.cmd === "study_cards").at(-1);
+  assert.equal(call.args.bookmarkedOnly, true, "the backend does the filtering");
+  assert.equal(els["card-number"].textContent, "#2", "first bookmark in file order");
+  assert.equal(els.progress.textContent, "1 / 2", "two bookmarks in the view");
+  assert.equal(els["bookmark-view"].classList.contains("is-active"), true);
+  assert.equal(els["bookmark-view-label"].textContent, "All cards (4)");
+
+  els.next.click();
+  assert.equal(els["card-number"].textContent, "#1", "the section 5 problem's first card");
+  assert.match(els["question-body"].innerHTML, /front 1/);
+  assert.equal(els.next.disabled, true, "the view ends at the last bookmark");
+});
+
+test("un-bookmarking inside the view removes the card and moves on", async () => {
+  const { els, settle } = await openDeckWith(twoBookmarked());
+  els["bookmark-view"].click();
+  await settle();
+  assert.equal(els.progress.textContent, "1 / 2");
+
+  els.bookmark.click(); // un-bookmark card 2 while looking at it
+  await settle();
+
+  assert.equal(els.progress.textContent, "1 / 1", "the card left the view");
+  assert.match(els["question-body"].innerHTML, /front 1/, "the neighbour takes its place");
+  assert.equal(els["bookmark-label"].textContent, "Bookmarked");
+});
+
+test("emptying the view falls back to the whole deck", async () => {
+  const cards = [card(1, 1, 4, "Problem A", { bookmark: true })];
+  const { els, settle } = await openDeckWith(cards);
+
+  els["bookmark-view"].click();
+  await settle();
+  assert.equal(els.progress.textContent, "1 / 1");
+
+  els.bookmark.click(); // last bookmark gone
+  await settle();
+
+  assert.equal(els["bookmark-view"].classList.contains("is-active"), false, "back to the deck");
+  assert.equal(els["bookmark-view"].disabled, true, "nothing left to view");
+  assert.equal(els.progress.textContent, "1 / 1");
+  assert.match(els["question-body"].innerHTML, /front 1/);
+});
+
+test("leaving the view returns to the same card in the full deck", async () => {
+  const { els, settle } = await openDeckWith(twoBookmarked());
+
+  els.next.click(); // card 2 (bookmarked) in the full deck
+  els.next.click(); // card 3 (bookmarked)
+  assert.equal(els.progress.textContent, "3 / 4");
+
+  els["bookmark-view"].click();
+  await settle();
+  assert.equal(els.progress.textContent, "1 / 2", "the view always starts at its first card");
+
+  els["bookmark-view"].click(); // toggle back
+  await settle();
+  assert.equal(els["bookmark-view"].classList.contains("is-active"), false);
+  assert.equal(els.progress.textContent, "3 / 4", "the reader's card is restored");
+  assert.match(els["question-body"].innerHTML, /front 1/);
+});
+
+test("opening a deck resets the bookmarks view", async () => {
+  const { els, settle } = await openDeckWith(twoBookmarked());
+  els["bookmark-view"].click();
+  await settle();
+  assert.equal(els["bookmark-view"].classList.contains("is-active"), true);
+
+  els.back.click();
+  await settle();
+  els["deck-list"].children[0].children[0].click();
+  await settle();
+
+  assert.equal(els["bookmark-view"].classList.contains("is-active"), false);
+  assert.equal(els.progress.textContent, "1 / 4", "the whole deck is back");
 });

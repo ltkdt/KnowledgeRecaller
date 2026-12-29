@@ -278,8 +278,10 @@ app-shell,
   padding: 1px 5px;
 }
 .problem-body table { margin: 10px 0; }
-/* Figures must never overflow the card, and may scroll horizontally when wide. */
-.problem-body svg {
+/* Figures must never overflow the card, and may scroll horizontally when wide.
+   Author figures only: KaTeX draws radicals and big operators as SVG too, and
+   overriding their sizing removes the glyph. */
+.problem-body > svg:not(.katex svg) {
   display: block;
   max-width: 100%;
   height: auto;
@@ -348,14 +350,28 @@ app-shell,
   padding: 1px 5px;
 }
 
-.card-face pre {
+/* Code blocks appear in the problem, the question and the answer, so they share one
+   look instead of being styled per card type. */
+.card-face pre,
+.problem-body pre {
+  margin: 12px 0;
   background: color-mix(in srgb, var(--ink) 5%, transparent);
+  border: 1px solid var(--border);
   border-radius: 8px;
   padding: 12px 14px;
   overflow-x: auto;
+  font-size: 0.86em;
+  line-height: 1.55;
+  tab-size: 4;
 }
 
-.card-face pre code { background: none; padding: 0; }
+.card-face pre code,
+.problem-body pre code {
+  background: none;
+  padding: 0;
+  font-size: inherit;
+  white-space: pre;
+}
 
 .card-face blockquote {
   margin: 0 0 14px;
@@ -382,8 +398,12 @@ app-shell,
   font-weight: 600;
 }
 
-/* Figures: inline SVG inherits the theme colour through currentColor. */
-.card-face svg {
+/* Figures: inline SVG inherits the theme colour through currentColor.
+   This must not reach KaTeX's internals: radicands, stretchy braces and big operators
+   are drawn as SVG whose own width/height attributes size an overflow-hidden wrapper.
+   Forcing `display: block` and `height: auto` on those breaks the wrapper and the
+   radical disappears, so exclude anything inside `.katex`. */
+.card-face > svg:not(.katex svg) {
   max-width: 100%;
   height: auto;
   color: var(--ink);
@@ -447,9 +467,62 @@ app-shell,
   color: var(--teal);
 }
 
+/* Bookmark bar: sits directly under the card canvas, above the deck controls. */
+.bookmark-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-content: flex-start;
+}
+
+.bookmark-icon {
+  margin-right: 6px;
+  font-size: 1.05em;
+  line-height: 1;
+}
+
+/* Neutral until set, so an unbookmarked card does not look like an error. */
+.btn-bookmark {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--ink-soft);
+  display: inline-flex;
+  align-items: center;
+}
+
+.btn-bookmark:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: color-mix(in srgb, var(--accent) 60%, var(--ink));
+}
+
+/* Bookmarked: the palette's warm accent, which reads as "saved" against the teal UI. */
+.btn-bookmark.is-bookmarked {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: color-mix(in srgb, var(--ink) 78%, #000);
+}
+
+.btn-bookmark.is-bookmarked:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 86%, var(--ink));
+  border-color: color-mix(in srgb, var(--accent) 86%, var(--ink));
+}
+
+/* The bookmarks-only view is a mode, so it reads as active rather than a plain button. */
+#bookmark-view.is-active {
+  background: color-mix(in srgb, var(--accent) 26%, var(--surface));
+  border-color: var(--accent);
+  color: color-mix(in srgb, var(--ink) 80%, #000);
+}
+
 .study-nav {
   display: flex;
   justify-content: space-between;
+}
+
+.study-nav .btn {
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
 }
 
 .snippet {
@@ -485,9 +558,28 @@ app-shell,
 }
 
 .library-head h2 {
-  margin: 0 0 4px;
+  margin: 0;
   font-size: 15px;
   font-weight: 650;
+}
+
+.library-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+
+.btn-view-subject {
+  padding: 5px 12px;
+  font-size: 13px;
+}
+
+.btn-view-subject.is-active {
+  background: var(--surface-muted);
+  border-color: var(--teal);
+  color: var(--teal);
 }
 
 .library-head p {
@@ -505,7 +597,39 @@ app-shell,
   gap: 10px;
 }
 
+.subject-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.subject-group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+}
+
+.subject-group-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+
+.subject-group-count {
+  font-size: 11px;
+  font-family: var(--font-mono);
+  color: var(--ink-soft);
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  border-radius: 999px;
+  padding: 1px 7px;
+}
+
 .deck {
+  position: relative;
   display: flex;
   align-items: stretch;
   gap: 8px;
@@ -534,9 +658,29 @@ app-shell,
   transform: translateY(-1px);
 }
 
+.deck-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
 .deck-name {
   font-weight: 600;
   font-size: 15px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.deck-subject-badge {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-soft);
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  border-radius: 999px;
+  padding: 2px 8px;
+  white-space: nowrap;
 }
 
 .deck-count {
@@ -549,25 +693,143 @@ app-shell,
   white-space: nowrap;
 }
 
-/* Destructive action: quiet until hovered, so it never competes with the deck name. */
-.deck-delete {
-  font: inherit;
-  font-size: 13px;
-  padding: 0 16px;
+.deck-actions {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+}
+
+.deck-settings {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 46px;
+  padding: 0;
   border-radius: var(--radius);
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--ink-soft);
+  box-shadow: var(--shadow);
   cursor: pointer;
-  white-space: nowrap;
   transition: border-color 120ms ease, color 120ms ease, background 120ms ease;
 }
 
-.deck-delete:hover,
-.deck-delete:focus-visible {
-  border-color: var(--coral);
+.deck-settings:hover,
+.deck-settings:focus-visible,
+.deck-settings[aria-expanded="true"] {
+  border-color: var(--teal);
+  color: var(--teal);
+  background: var(--surface-muted);
+}
+
+.deck-settings svg {
+  width: 18px;
+  height: 18px;
+  display: block;
+}
+
+.deck-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 20;
+  min-width: 230px;
+  padding: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  box-shadow: 0 10px 30px color-mix(in srgb, var(--ink) 16%, transparent),
+              0 2px 6px color-mix(in srgb, var(--ink) 8%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.deck-menu-item {
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  transition: background 100ms ease, color 100ms ease;
+}
+
+.deck-menu-item:hover:not(:disabled),
+.deck-menu-item:focus-visible:not(:disabled) {
+  background: var(--surface-muted);
+  color: var(--teal);
+}
+
+.deck-menu-item:disabled {
+  color: var(--ink-soft);
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.deck-menu-delete:hover:not(:disabled),
+.deck-menu-delete:focus-visible:not(:disabled) {
+  background: color-mix(in srgb, var(--coral) 10%, var(--surface));
   color: var(--coral);
-  background: color-mix(in srgb, var(--coral) 8%, var(--surface));
+}
+
+.deck-subject-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px 10px;
+  margin: 2px 0 4px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ink) 4%, var(--surface));
+  border: 1px solid var(--border);
+}
+
+.deck-subject-select,
+.deck-subject-input {
+  font: inherit;
+  font-size: 13px;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 8px;
+}
+
+.deck-subject-select:focus,
+.deck-subject-input:focus {
+  outline: none;
+  border-color: var(--teal);
+}
+
+.deck-subject-new {
+  display: flex;
+  gap: 6px;
+}
+
+.deck-subject-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.deck-subject-add {
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: var(--teal);
+  color: #fff;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.deck-subject-add:hover {
+  background: color-mix(in srgb, var(--teal) 86%, var(--ink));
 }
 
 .import-note {

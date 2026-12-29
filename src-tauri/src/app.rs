@@ -29,6 +29,20 @@ pub struct DeckDto {
     name: String,
     path: String,
     card_count: usize,
+    subject_id: Option<i64>,
+    subject_name: Option<String>,
+    /// Whether the source Markdown file still exists at the imported path.
+    file_exists: bool,
+}
+
+#[derive(Serialize)]
+pub struct SubjectDto {
+    id: i64,
+    name: String,
+}
+
+fn source_file_exists(path: &str) -> bool {
+    !path.is_empty() && std::path::Path::new(path).is_file()
 }
 
 #[derive(Serialize)]
@@ -48,6 +62,8 @@ pub struct CardDto {
     /// The problem statement's own figures, indexed by those placeholders.
     problem_svg: Vec<String>,
     section: u32,
+    /// Bookmarked (favourite) state, toggled by the button under the card.
+    bookmark: bool,
 }
 
 /// The open database, or `None` until a file exists to open.
@@ -94,12 +110,62 @@ fn list_decks(app: tauri::AppHandle, db: tauri::State<'_, Db>) -> Result<Vec<Dec
     Ok(decks
         .into_iter()
         .map(|d| DeckDto {
+            file_exists: source_file_exists(&d.path),
             id: d.id,
             name: d.name,
             path: d.path,
             card_count: d.card_count,
+            subject_id: d.subject_id,
+            subject_name: d.subject_name,
         })
         .collect())
+}
+
+#[tauri::command]
+fn list_subjects(
+    app: tauri::AppHandle,
+    db: tauri::State<'_, Db>,
+) -> Result<Vec<SubjectDto>, String> {
+    let path = database_path(&app);
+    let subjects = with_conn(&db, &path, db::subjects)?;
+    Ok(subjects
+        .into_iter()
+        .map(|s| SubjectDto {
+            id: s.id,
+            name: s.name,
+        })
+        .collect())
+}
+
+#[tauri::command]
+fn create_subject(
+    app: tauri::AppHandle,
+    db: tauri::State<'_, Db>,
+    name: String,
+) -> Result<SubjectDto, String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err("Subject name cannot be empty.".to_string());
+    }
+    let path = database_path(&app);
+    let subject = with_conn(&db, &path, |conn| db::create_subject(conn, trimmed))?;
+    Ok(SubjectDto {
+        id: subject.id,
+        name: subject.name,
+    })
+}
+
+#[tauri::command]
+fn set_deck_subject(
+    app: tauri::AppHandle,
+    db: tauri::State<'_, Db>,
+    deck_id: i64,
+    subject_id: Option<i64>,
+) -> Result<bool, String> {
+    let path = database_path(&app);
+    with_conn(&db, &path, |conn| {
+        db::set_deck_subject(conn, deck_id, subject_id)
+    })
 }
 
 /// Removes a deck from the library, with its cards and review history.
@@ -125,15 +191,35 @@ fn forget_history(
     with_conn(&db, &path, |conn| db::forget_history(conn, deck_id))
 }
 
+/// Bookmarks or un-bookmarks one card. Returns the stored state.
+#[tauri::command]
+fn set_bookmark(
+    app: tauri::AppHandle,
+    db: tauri::State<'_, Db>,
+    card_id: i64,
+    bookmarked: bool,
+) -> Result<bool, String> {
+    let path = database_path(&app);
+    with_conn(&db, &path, |conn| {
+        db::set_bookmark(conn, card_id, bookmarked)
+    })
+}
+
 /// Live cards for study, scoped to one deck when `deck_id` is given.
+///
+/// With `bookmarked_only`, returns just that deck's bookmarked cards in the same file
+/// order, which is what the "bookmarks" view steps through.
 #[tauri::command]
 fn study_cards(
     app: tauri::AppHandle,
     db: tauri::State<'_, Db>,
     deck_id: Option<i64>,
+    bookmarked_only: Option<bool>,
 ) -> Result<Vec<CardDto>, String> {
     let path = database_path(&app);
+    let only_bookmarks = bookmarked_only.unwrap_or(false);
     let cards = with_conn(&db, &path, |conn| match deck_id {
+        Some(id) if only_bookmarks => db::bookmarked_cards(conn, id),
         Some(id) => db::cards_for_study(conn, id),
         None => db::all_cards(conn),
     })?;
@@ -153,30 +239,26 @@ pub struct ImportSummary {
     warnings: usize,
 }
 
-/// Imports Markdown that the WebView already read (the fs plugin resolved the path).
-/// Parsing and DB writes stay here so the CLI and the app share one code path.
-#[tauri::command]
-fn import_file(
-    app: tauri::AppHandle,
-    db: tauri::State<'_, Db>,
-    path: String,
-    text: String,
+fn import_markdown(
+    db: &Db,
+    db_path: &std::path::Path,
+    path: &str,
+    text: &str,
 ) -> Result<ImportSummary, String> {
-    let deck_name = std::path::Path::new(&path)
+    let deck_name = std::path::Path::new(path)
         .file_stem()
         .map(|stem| stem.to_string_lossy().to_string())
         .unwrap_or_else(|| "deck".to_string());
 
-    let parsed = crate::parser::parse_with_deck_name(&text, &deck_name);
+    let parsed = crate::parser::parse_with_deck_name(text, &deck_name);
     if parsed.cards.is_empty() {
         return Err(format!(
             "no cards found in {path} (expected `> **Question #n …**` / `> **Answer #n …**` blockquotes)"
         ));
     }
 
-    let db_path = database_path(&app);
-    let source = std::path::Path::new(&path);
-    let (report, warnings) = with_conn(&db, &db_path, |conn| {
+    let source = std::path::Path::new(path);
+    let (report, warnings) = with_conn(db, db_path, |conn| {
         db::import_deck(conn, source, &deck_name, &parsed.cards)
     })
     .map(|report| (report, parsed.warnings.len()))?;
@@ -198,6 +280,41 @@ fn import_file(
     })
 }
 
+/// Imports Markdown that the WebView already read (the fs plugin resolved the path).
+/// Parsing and DB writes stay here so the CLI and the app share one code path.
+#[tauri::command]
+fn import_file(
+    app: tauri::AppHandle,
+    db: tauri::State<'_, Db>,
+    path: String,
+    text: String,
+) -> Result<ImportSummary, String> {
+    let db_path = database_path(&app);
+    import_markdown(&db, &db_path, &path, &text)
+}
+
+/// Re-reads an existing deck's Markdown file from its stored path and refreshes the
+/// database via `import_deck`, preserving bookmarks, review history, and subject.
+#[tauri::command]
+fn update_deck(
+    app: tauri::AppHandle,
+    db: tauri::State<'_, Db>,
+    deck_id: i64,
+) -> Result<ImportSummary, String> {
+    let db_path = database_path(&app);
+    let deck = with_conn(&db, &db_path, |conn| db::deck_by_id(conn, deck_id))?
+        .ok_or_else(|| format!("deck {deck_id} not found"))?;
+    if !source_file_exists(&deck.path) {
+        return Err(format!(
+            "Source file not found at original path: {}",
+            deck.path
+        ));
+    }
+    let text = std::fs::read_to_string(&deck.path)
+        .map_err(|err| format!("cannot read {}: {err}", deck.path))?;
+    import_markdown(&db, &db_path, &deck.path, &text)
+}
+
 impl From<db::StudyCard> for CardDto {
     fn from(card: db::StudyCard) -> Self {
         CardDto {
@@ -212,6 +329,7 @@ impl From<db::StudyCard> for CardDto {
             problem: card.problem,
             problem_svg: card.problem_svg,
             section: card.section,
+            bookmark: card.bookmark,
         }
     }
 }
@@ -232,10 +350,15 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             app_info,
             list_decks,
+            list_subjects,
+            create_subject,
+            set_deck_subject,
             study_cards,
             import_file,
+            update_deck,
             delete_deck,
-            forget_history
+            forget_history,
+            set_bookmark
         ])
         .run(tauri::generate_context!())
         .expect("error while running KnowledgeRecaller");

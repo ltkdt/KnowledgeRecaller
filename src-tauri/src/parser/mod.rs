@@ -582,10 +582,50 @@ pub fn normalize_md(md: &str) -> String {
 
 /// Flags `$` delimiters that never close, following the Obsidian rule that `$`
 /// followed by a space is literal.
+/// `text` with fenced code blocks and inline code spans blanked out, so a `$` sitting
+/// inside a shell or make snippet never counts as a math delimiter. Mirrors what
+/// `web/js/render.js` does before extracting math.
+fn without_code(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut fence: Option<usize> = None;
+    for line in text.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        let hashes = trimmed.chars().take_while(|c| *c == '`' || *c == '~').count();
+        let is_fence = hashes >= 3;
+        match fence {
+            Some(len) => {
+                // Inside a fence: drop the line, and close on a long-enough run.
+                if is_fence && hashes >= len {
+                    fence = None;
+                }
+                out.push('\n');
+            }
+            None if is_fence => {
+                fence = Some(hashes);
+                out.push('\n');
+            }
+            None => {
+                // Blank out inline spans: `$HOME` in prose is code, not math.
+                let mut line = line.to_string();
+                while let Some(start) = line.find('`') {
+                    let Some(rel_end) = line[start + 1..].find('`') else {
+                        break;
+                    };
+                    let end = start + 1 + rel_end;
+                    line.replace_range(start..=end, &" ".repeat(end - start + 1));
+                }
+                out.push_str(&line);
+            }
+        }
+    }
+    out
+}
+
 fn unclosed_math_warnings(line: usize, text: &str) -> Vec<Warning> {
     let mut warnings = Vec::new();
     let mut open = false;
-    let mut chars = text.chars().peekable();
+    let scanned = without_code(text);
+    let mut chars = scanned.chars().peekable();
     while let Some(c) = chars.next() {
         if c != '$' {
             continue;

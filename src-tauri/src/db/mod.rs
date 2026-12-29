@@ -11,10 +11,16 @@ use rusqlite::{params, Connection, OptionalExtension};
 use crate::parser::ParsedCard;
 
 pub const SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS subjects (
+    id   INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE
+);
+
 CREATE TABLE IF NOT EXISTS decks (
-    id     INTEGER PRIMARY KEY,
-    path   TEXT NOT NULL UNIQUE,
-    name   TEXT NOT NULL
+    id         INTEGER PRIMARY KEY,
+    path       TEXT NOT NULL UNIQUE,
+    name       TEXT NOT NULL,
+    subject_id INTEGER REFERENCES subjects(id) ON DELETE SET NULL
 );
 
 CREATE TABLE IF NOT EXISTS cards (
@@ -48,6 +54,11 @@ CREATE TABLE IF NOT EXISTS srs_state (
 );
 
 CREATE INDEX IF NOT EXISTS cards_deck ON cards(deck_id, orphaned);
+
+CREATE TABLE IF NOT EXISTS bookmarks (
+    card_id    INTEGER PRIMARY KEY REFERENCES cards(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 "#;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,6 +117,31 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     }
     if !existing.iter().any(|c| c == "section") {
         conn.execute_batch("ALTER TABLE cards ADD COLUMN section INTEGER NOT NULL DEFAULT 0")?;
+    }
+    // Bookmarks arrived after the first databases were created; `CREATE TABLE IF NOT
+    // EXISTS` in SCHEMA already covers this, but keep the upgrade explicit and obvious.
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS bookmarks (
+            card_id    INTEGER PRIMARY KEY REFERENCES cards(id) ON DELETE CASCADE,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )",
+    )?;
+    // Subjects group decks in the library. Older databases lack the table and column.
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS subjects (
+            id   INTEGER PRIMARY KEY,
+            name TEXT NOT NULL UNIQUE COLLATE NOCASE
+        )",
+    )?;
+    let deck_cols: Vec<String> = {
+        let mut stmt = conn.prepare("PRAGMA table_info(decks)")?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(1))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    if !deck_cols.iter().any(|c| c == "subject_id") {
+        conn.execute_batch(
+            "ALTER TABLE decks ADD COLUMN subject_id INTEGER REFERENCES subjects(id) ON DELETE SET NULL",
+        )?;
     }
     Ok(())
 }
@@ -286,14 +322,17 @@ pub struct CardRow {
     pub problem: String,
     pub problem_svg: Vec<String>,
     pub section: u32,
+    /// Whether this card is bookmarked (favourite).
+    pub bookmark: bool,
 }
 
 /// Cards of a deck that are still present in the source, in file order.
 pub fn cards_for_deck(conn: &Connection, deck_id: i64) -> rusqlite::Result<Vec<CardRow>> {
     let mut stmt = conn.prepare(
-        "SELECT id, hash, number, title, front, back, svg, context, problem, problem_svg,
-                section
-         FROM cards WHERE deck_id = ?1 AND orphaned = 0 ORDER BY id",
+        "SELECT c.id, c.hash, c.number, c.title, c.front, c.back, c.svg, c.context,
+                c.problem, c.problem_svg, c.section, b.card_id IS NOT NULL
+         FROM cards c LEFT JOIN bookmarks b ON b.card_id = c.id
+         WHERE c.deck_id = ?1 AND c.orphaned = 0 ORDER BY c.id",
     )?;
     let rows = stmt.query_map(params![deck_id], |row| {
         let svg: String = row.get(6)?;
@@ -315,6 +354,7 @@ pub fn cards_for_deck(conn: &Connection, deck_id: i64) -> rusqlite::Result<Vec<C
             problem: row.get(8)?,
             problem_svg: parse_svg(&problem_svg),
             section: row.get::<_, i64>(10)? as u32,
+            bookmark: row.get(11)?,
         })
     })?;
     rows.collect()
@@ -327,26 +367,108 @@ pub struct DeckRow {
     pub path: String,
     /// Cards that are still present in the source file.
     pub card_count: usize,
+    pub subject_id: Option<i64>,
+    pub subject_name: Option<String>,
 }
 
-/// All decks with their live card counts, newest import first.
+/// All decks with their live card counts and optional subject, sorted by name.
 pub fn decks(conn: &Connection) -> rusqlite::Result<Vec<DeckRow>> {
     let mut stmt = conn.prepare(
-        "SELECT d.id, d.name, d.path, COUNT(c.id)
+        "SELECT d.id, d.name, d.path, COUNT(c.id), d.subject_id, s.name
          FROM decks d
          LEFT JOIN cards c ON c.deck_id = d.id AND c.orphaned = 0
+         LEFT JOIN subjects s ON s.id = d.subject_id
          GROUP BY d.id
          ORDER BY d.name COLLATE NOCASE",
     )?;
+    let rows = stmt.query_map([], deck_row)?;
+    rows.collect()
+}
+
+/// One deck with its live card count and optional subject, if it exists.
+pub fn deck_by_id(conn: &Connection, deck_id: i64) -> rusqlite::Result<Option<DeckRow>> {
+    conn.query_row(
+        "SELECT d.id, d.name, d.path, COUNT(c.id), d.subject_id, s.name
+         FROM decks d
+         LEFT JOIN cards c ON c.deck_id = d.id AND c.orphaned = 0
+         LEFT JOIN subjects s ON s.id = d.subject_id
+         WHERE d.id = ?1
+         GROUP BY d.id",
+        params![deck_id],
+        deck_row,
+    )
+    .optional()
+}
+
+fn deck_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DeckRow> {
+    Ok(DeckRow {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        path: row.get(2)?,
+        card_count: row.get::<_, i64>(3)? as usize,
+        subject_id: row.get(4)?,
+        subject_name: row.get(5)?,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Subjects
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubjectRow {
+    pub id: i64,
+    pub name: String,
+}
+
+/// All subjects sorted alphabetically (case-insensitive).
+pub fn subjects(conn: &Connection) -> rusqlite::Result<Vec<SubjectRow>> {
+    let mut stmt = conn.prepare("SELECT id, name FROM subjects ORDER BY name COLLATE NOCASE")?;
     let rows = stmt.query_map([], |row| {
-        Ok(DeckRow {
+        Ok(SubjectRow {
             id: row.get(0)?,
             name: row.get(1)?,
-            path: row.get(2)?,
-            card_count: row.get::<_, i64>(3)? as usize,
         })
     })?;
     rows.collect()
+}
+
+/// Creates a subject (or returns the existing one when the name matches case-insensitively).
+pub fn create_subject(conn: &Connection, name: &str) -> rusqlite::Result<SubjectRow> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err(rusqlite::Error::InvalidParameterName(
+            "subject name cannot be empty".to_string(),
+        ));
+    }
+    conn.execute(
+        "INSERT INTO subjects (name) VALUES (?1) ON CONFLICT(name) DO NOTHING",
+        params![trimmed],
+    )?;
+    conn.query_row(
+        "SELECT id, name FROM subjects WHERE name = ?1 COLLATE NOCASE",
+        params![trimmed],
+        |row| {
+            Ok(SubjectRow {
+                id: row.get(0)?,
+                name: row.get(1)?,
+            })
+        },
+    )
+}
+
+/// Assigns a deck to a subject, or removes it from its subject when `None`.
+/// Returns `true` when the deck existed and was updated.
+pub fn set_deck_subject(
+    conn: &Connection,
+    deck_id: i64,
+    subject_id: Option<i64>,
+) -> rusqlite::Result<bool> {
+    let updated = conn.execute(
+        "UPDATE decks SET subject_id = ?1 WHERE id = ?2",
+        params![subject_id, deck_id],
+    )?;
+    Ok(updated > 0)
 }
 
 /// Every live card across all decks, ordered by deck then import order, for study.
@@ -368,8 +490,10 @@ pub fn cards_for_study(conn: &Connection, deck_id: i64) -> rusqlite::Result<Vec<
 }
 
 const STUDY_SELECT: &str = "SELECT c.id, d.name, c.number, c.title, c.front, c.back, c.svg, c.context,
-         c.problem, c.problem_svg, c.section
-         FROM cards c JOIN decks d ON d.id = c.deck_id";
+         c.problem, c.problem_svg, c.section, b.card_id IS NOT NULL
+         FROM cards c
+         JOIN decks d ON d.id = c.deck_id
+         LEFT JOIN bookmarks b ON b.card_id = c.id";
 
 fn study_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<StudyCard> {
     let svg: String = row.get(6)?;
@@ -391,6 +515,7 @@ fn study_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<StudyCard> {
         problem: row.get(8)?,
         problem_svg: parse_svg(&problem_svg),
         section: row.get::<_, i64>(10)? as u32,
+        bookmark: row.get(11)?,
     })
 }
 
@@ -408,6 +533,8 @@ pub struct StudyCard {
     pub problem: String,
     pub problem_svg: Vec<String>,
     pub section: u32,
+    /// Whether this card is bookmarked (favourite).
+    pub bookmark: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -437,4 +564,64 @@ pub fn forget_history(conn: &Connection, deck_id: i64) -> rusqlite::Result<usize
         params![deck_id],
     )?;
     Ok(removed)
+}
+
+// ---------------------------------------------------------------------------
+// Bookmarks (favourites)
+// ---------------------------------------------------------------------------
+
+/// Sets or clears the bookmark on one card. Returns the state actually stored, so the
+/// caller can trust the UI over its own optimistic guess.
+///
+/// Bookmarking is per card, not per deck, and the row survives re-imports for as long
+/// as the card does (unchanged content keeps its `cards.id`).
+pub fn set_bookmark(conn: &Connection, card_id: i64, bookmarked: bool) -> rusqlite::Result<bool> {
+    if bookmarked {
+        let exists: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM cards WHERE id = ?1)",
+            params![card_id],
+            |row| row.get(0),
+        )?;
+        if !exists {
+            return Err(rusqlite::Error::QueryReturnedNoRows);
+        }
+        conn.execute(
+            "INSERT INTO bookmarks (card_id) VALUES (?1) ON CONFLICT(card_id) DO NOTHING",
+            params![card_id],
+        )?;
+    } else {
+        conn.execute("DELETE FROM bookmarks WHERE card_id = ?1", params![card_id])?;
+    }
+    is_bookmarked(conn, card_id)
+}
+
+/// Whether one card is bookmarked. Unknown cards read as not bookmarked.
+pub fn is_bookmarked(conn: &Connection, card_id: i64) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM bookmarks WHERE card_id = ?1)",
+        params![card_id],
+        |row| row.get(0),
+    )
+}
+
+/// Bookmarked, still-live cards of a deck, in file order — the order the "bookmarks
+/// only" view steps through.
+pub fn bookmarked_cards(conn: &Connection, deck_id: i64) -> rusqlite::Result<Vec<StudyCard>> {
+    let mut stmt = conn.prepare(&format!(
+        "{STUDY_SELECT} WHERE c.orphaned = 0 AND c.deck_id = ?1 AND b.card_id IS NOT NULL
+         ORDER BY c.id"
+    ))?;
+    let rows = stmt.query_map(params![deck_id], study_row)?;
+    rows.collect()
+}
+
+/// How many live cards of a deck are bookmarked.
+pub fn bookmark_count(conn: &Connection, deck_id: i64) -> rusqlite::Result<usize> {
+    let count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM cards c JOIN bookmarks b ON b.card_id = c.id
+         WHERE c.deck_id = ?1 AND c.orphaned = 0",
+        params![deck_id],
+        |row| row.get(0),
+    )?;
+    Ok(count as usize)
 }
